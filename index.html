@@ -359,6 +359,8 @@ tr:hover td{background:var(--accent-bg);}
           <input type="text" id="inv-search" placeholder="Search inventory…" oninput="renderInvTable()"/>
         </div>
         <button class="btn" onclick="copyStockList(this)">📋 Copy Stock List</button>
+        <button class="btn" onclick="exportBackup(this)">💾 Export Backup</button>
+        <button class="btn" id="hide-sold-btn" onclick="toggleHideSoldOut()">🙈 Hide sold out</button>
         <button class="btn primary" onclick="openInvModal()">+ Add Item</button>
       </div>
       <div class="table-container">
@@ -645,13 +647,14 @@ tr:hover td{background:var(--accent-bg);}
       </div>
       <div class="fg2">
         <label>Qty</label>
-        <input type="number" id="f-qty" value="1" min="1" oninput="calcAvgCost()"/>
+        <input type="number" id="f-qty" value="1" min="0" oninput="calcAvgCost()"/>
       </div>
       <div class="fg2">
         <label>Status</label>
         <select id="f-status">
           <option value="listed">Listed</option>
           <option value="hold">Holding</option>
+          <option value="sold">Sold</option>
         </select>
       </div>
       <div class="fg2">
@@ -731,7 +734,7 @@ tr:hover td{background:var(--accent-bg);}
         <input type="date" id="s-sale-date"/>
       </div>
       <div class="fg2">
-        <label>Sale Price ($)</label>
+        <label>Sale Price (per unit) ($)</label>
         <input type="number" id="s-price" placeholder="0.00" min="0" step="0.01" oninput="calcSaleProfit()"/>
       </div>
       <div class="fg2">
@@ -774,6 +777,7 @@ tr:hover td{background:var(--accent-bg);}
       <div class="fg2">
         <label>Miles Driven</label>
         <input type="number" id="s-miles" placeholder="0" min="0" step="0.1" oninput="calcSaleProfit()"/>
+        <button type="button" class="btn" style="margin-top:6px;" onclick="setMpdMiles()">📍 MPD meetup (2 mi)</button>
       </div>
       <div class="fg2">
         <label>IRS Deduction ($0.70/mi)</label>
@@ -785,6 +789,10 @@ tr:hover td{background:var(--accent-bg);}
   <div class="modal-section">
     <div class="modal-section-label">Summary</div>
     <div class="form-grid">
+      <div class="fg2">
+        <label>Total Sale</label>
+        <input type="text" id="s-total-sale" readonly style="color:var(--navy);font-weight:600;"/>
+      </div>
       <div class="fg2">
         <label>Total Cost</label>
         <input type="text" id="s-total-cost" readonly style="color:var(--muted);"/>
@@ -819,7 +827,7 @@ const POKEMON_WHERE=['Walmart','Vending Machine','Best Buy','Target','Costco','e
 const IRS_RATE=0.70;
 const SEALED_PRODUCTS=['Chaos Rising Booster Box','Chaos Rising Booster Bundle','Chaos Rising Elite Trainer Box','Prismatic Evolutions Booster Box','Prismatic Evolutions Elite Trainer Box','Prismatic Evolutions Booster Bundle','Surging Sparks Booster Box','Surging Sparks Elite Trainer Box','Surging Sparks Booster Bundle','Stellar Crown Booster Box','Stellar Crown Elite Trainer Box','Twilight Masquerade Booster Box','Twilight Masquerade Elite Trainer Box','Temporal Forces Booster Box','Temporal Forces Elite Trainer Box','Paradox Rift Booster Box','Paradox Rift Elite Trainer Box','Obsidian Flames Booster Box','Obsidian Flames Elite Trainer Box','Paldea Evolved Booster Box','Paldea Evolved Elite Trainer Box','Scarlet & Violet Base Booster Box','Scarlet & Violet Base Elite Trainer Box','151 Booster Box','151 Elite Trainer Box','151 Binder Collection','Crown Zenith Booster Box','Crown Zenith Elite Trainer Box','Silver Tempest Booster Box','Silver Tempest Elite Trainer Box','Lost Origin Booster Box','Lost Origin Elite Trainer Box','Astral Radiance Booster Box','Astral Radiance Elite Trainer Box','Brilliant Stars Booster Box','Brilliant Stars Elite Trainer Box','Fusion Strike Booster Box','Fusion Strike Elite Trainer Box','Evolving Skies Booster Box','Evolving Skies Elite Trainer Box','Chilling Reign Booster Box','Chilling Reign Elite Trainer Box','Battle Styles Booster Box','Battle Styles Elite Trainer Box','Shining Fates Elite Trainer Box','Vivid Voltage Booster Box','Vivid Voltage Elite Trainer Box','Champions Path Elite Trainer Box','Darkness Ablaze Booster Box','Darkness Ablaze Elite Trainer Box','Rebel Clash Booster Box','Sword & Shield Base Booster Box','Booster Bundle','Mini Tin','Poster Collection','V Battle Deck','Premium Collection'];
 
-let user=null,invItems=[],salesItems=[],invTab='all',salesTab='all',salesPeriod='month',editingInvId=null,saleSrcItem=null,shipMode='local',sources=[];
+let user=null,invItems=[],salesItems=[],invTab='all',salesTab='all',salesPeriod='month',editingInvId=null,saleSrcItem=null,shipMode='local',sources=[],hideSoldOut=false;
 
 // AUTH
 let authMode='login';
@@ -1018,6 +1026,12 @@ async function deleteMeetup(id){
   await sb.from('meetups').delete().eq('id',id);await loadMeetups();
 }
 function setInvTab(t,el){invTab=t;document.querySelectorAll('#inv-sub-tabs .sub-tab').forEach(x=>x.classList.remove('active'));el.classList.add('active');renderInvTable();renderInvStats();}
+function toggleHideSoldOut(){
+  hideSoldOut=!hideSoldOut;
+  const b=document.getElementById('hide-sold-btn');
+  b.textContent=hideSoldOut?'👁️ Show sold out':'🙈 Hide sold out';
+  renderInvTable();
+}
 function setSalesTab(t,el){salesTab=t;document.querySelectorAll('#page-sales .sub-tab').forEach(x=>x.classList.remove('active'));el.classList.add('active');renderSalesTable();renderDash();}
 function setPeriod(p,el){salesPeriod=p;document.querySelectorAll('.period-tab').forEach(x=>x.classList.remove('active'));el.classList.add('active');renderDash();renderSalesTable();}
 
@@ -1028,7 +1042,7 @@ function copyStockList(btn){
   if(q)items=items.filter(i=>i.name.toLowerCase().includes(q));
   const priority=items.filter(i=>/pack|sleeve/i.test(i.name));
   const rest=items.filter(i=>!/pack|sleeve/i.test(i.name));
-  const lines=[...priority,...rest].map(i=>`${i.name} (${i.qty||1})`);
+  const lines=[...priority,...rest].map(i=>`${i.name} (${i.qty??1})`);
   const text=lines.join('\n');
   if(!text){alert('No listed items to copy.');return;}
   navigator.clipboard.writeText(text).then(()=>{
@@ -1038,11 +1052,24 @@ function copyStockList(btn){
   }).catch(()=>{alert('Could not copy — your browser may be blocking clipboard access.');});
 }
 
+// BACKUP (inventory + sales as dated JSON)
+function exportBackup(btn){
+  const today=new Date().toISOString().split('T')[0];
+  const data={exported_at:new Date().toISOString(),inventory:invItems,sales:salesItems};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=`reseller-backup-${today}.json`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  if(btn){const orig=btn.textContent;btn.textContent='✅ Exported!';setTimeout(()=>{btn.textContent=orig;},1500);}
+}
+
 // INV STATS
 function renderInvStats(){
   const src=invTab==='all'?invItems:invItems.filter(i=>i.category===invTab);
-  const capital=src.reduce((s,i)=>s+(i.avg_cost||0)*(i.qty||1),0);
-  const items=src.reduce((s,i)=>s+(i.qty||1),0);
+  const capital=src.reduce((s,i)=>s+(i.avg_cost||0)*(i.qty??1),0);
+  const items=src.reduce((s,i)=>s+(i.qty??1),0);
   document.getElementById('stat-capital').textContent='$'+capital.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
   document.getElementById('stat-items').textContent=items;
 }
@@ -1054,10 +1081,23 @@ function fmtDate(d){
   return`${parts[1]}/${parts[2]}/${parts[0].slice(2)}`;
 }
 
+// MARKET PRICE "CHECKED ON" DATE (local only — stored in localStorage, not synced)
+function getMpChecked(id){try{return localStorage.getItem('mpc:'+id)||null;}catch(e){return null;}}
+function stampMpChecked(id){if(!id)return;try{localStorage.setItem('mpc:'+id,new Date().toISOString().split('T')[0]);}catch(e){}}
+function mpCheckedHtml(item){
+  if(!item.market_price)return'';
+  const d=getMpChecked(item.id);
+  if(!d)return`<div style="font-size:10px;color:var(--muted2);">price date n/a</div>`;
+  const days=Math.floor((Date.now()-new Date(d+'T00:00:00'))/(1000*60*60*24));
+  const label=`Checked ${fmtDate(d)}`;
+  if(days>30)return`<div style="font-size:10px;color:#b45309;font-weight:600;" title="Market price is ${days} days old">⚠️ stale · ${label}</div>`;
+  return`<div style="font-size:10px;color:var(--muted2);">${label}</div>`;
+}
+
 // INV TABLE
 function getInvFiltered(){
   const q=document.getElementById('inv-search').value.toLowerCase();
-  return invItems.filter(i=>(invTab==='all'||i.category===invTab)&&(!q||i.name.toLowerCase().includes(q)));
+  return invItems.filter(i=>(invTab==='all'||i.category===invTab)&&(!q||i.name.toLowerCase().includes(q))&&(!hideSoldOut||(i.qty??1)>0));
 }
 function renderInvTable(){
   const rows=getSortedItems();
@@ -1089,11 +1129,11 @@ function renderInvTable(){
     return `<tr>
       <td><div class="iname">${esc(item.name)}${sittingAlert}</div><div class="isub">${typeBadge}${condBadge}</div></td>
       <td><span class="badge ${catBadge}">${item.category}</span></td>
-      <td>${item.qty||1}</td>
+      <td>${item.qty??1}</td>
       <td style="font-size:11px;color:var(--text);">${esc(whereBought)}</td>
       <td style="font-size:11px;color:var(--muted2);">${fmtDate(item.purchase_date)}</td>
       <td style="font-weight:600;">$${avg.toFixed(2)}</td>
-      <td>${item.market_price?'$'+Number(item.market_price).toFixed(2):'<span class="muted-val">—</span>'}</td>
+      <td>${item.market_price?'$'+Number(item.market_price).toFixed(2)+mpCheckedHtml(item):'<span class="muted-val">—</span>'}</td>
       <td>${listed>0?'$'+listed.toFixed(2):'<span class="muted-val">—</span>'}</td>
       <td>${profHtml}</td>
       <td>${marginHtml}</td>
@@ -1101,7 +1141,7 @@ function renderInvTable(){
       <td><div class="row-actions">
         <button class="icon-btn" onclick="editInvItem('${item.id}')">✏️</button>
         <button class="icon-btn" onclick="duplicateItem('${item.id}')" title="Duplicate">⧉</button>
-        <button class="icon-btn sell-btn" onclick="openSaleModal('${item.id}')" title="Record sale">💰</button>
+        <button class="icon-btn sell-btn" onclick="openSaleModal('${item.id}')" title="Record sale" ${(item.qty??1)<=0?'disabled':''}>💰</button>
         <button class="icon-btn del-btn" onclick="deleteInvItem('${item.id}')">🗑️</button>
       </div></td>
     </tr>`;
@@ -1138,18 +1178,18 @@ function renderInvCards(rows){
         </div>
         <div style="text-align:right;">
           <div style="font-size:11px;color:var(--muted);">Qty</div>
-          <div style="font-size:18px;font-weight:800;color:var(--navy);">${item.qty||1}</div>
+          <div style="font-size:18px;font-weight:800;color:var(--navy);">${item.qty??1}</div>
         </div>
       </div>
       <div class="inv-card-row"><span class="inv-card-label">Where Bought</span><span>${esc(whereBought)}</span></div>
       <div class="inv-card-row"><span class="inv-card-label">Purchase Date</span><span>${fmtDate(item.purchase_date)}</span></div>
       <div class="inv-card-row"><span class="inv-card-label">Avg Cost</span><span style="font-weight:600;">$${avg.toFixed(2)}</span></div>
-      ${item.market_price?`<div class="inv-card-row"><span class="inv-card-label">Market Price</span><span>$${Number(item.market_price).toFixed(2)}</span></div>`:''}
+      ${item.market_price?`<div class="inv-card-row"><span class="inv-card-label">Market Price</span><span>$${Number(item.market_price).toFixed(2)}${mpCheckedHtml(item)}</span></div>`:''}
       <div class="inv-card-row"><span class="inv-card-label">Listed Price</span><span>${listed>0?'$'+listed.toFixed(2):'—'}</span></div>
       ${profit!==null?`<div class="inv-card-row"><span class="inv-card-label">Proj. Profit</span><span class="${profit>=0?'pos':'neg'}">${profit>=0?'+':''}$${profit.toFixed(2)} · ${margin.toFixed(1)}%</span></div>`:''}
       <div class="inv-card-actions">
         <button onclick="editInvItem('${item.id}')">✏️ Edit</button>
-        <button class="sell-btn" onclick="openSaleModal('${item.id}')">💰 Sell</button>
+        <button class="sell-btn" onclick="openSaleModal('${item.id}')" ${(item.qty??1)<=0?'disabled':''}>💰 Sell</button>
         <button class="del-btn" onclick="deleteInvItem('${item.id}')">🗑️</button>
       </div>
     </div>`;
@@ -1189,7 +1229,7 @@ function editInvItem(id){
   document.getElementById('inv-modal-title').textContent='Edit Item';
   document.getElementById('f-cat').value=item.category;
   document.getElementById('f-name').value=item.name;
-  document.getElementById('f-qty').value=item.qty||1;
+  document.getElementById('f-qty').value=item.qty??1;
   document.getElementById('f-status').value=item.status||'hold';
   document.getElementById('f-purchase-date').value=item.purchase_date||'';
   document.getElementById('f-listed').value=item.listed_price||'';
@@ -1203,9 +1243,11 @@ async function saveInvItem(){
   const name=document.getElementById('f-name').value.trim();
   if(!name){alert('Enter item name');return;}
   const avg=calcAvgCost();
+  const fQty=parseInt(document.getElementById('f-qty').value);
+  const qty=Number.isNaN(fQty)?1:fQty;
   const payload={
     user_id:user.id,category:document.getElementById('f-cat').value,name,
-    qty:parseInt(document.getElementById('f-qty').value)||1,
+    qty,
     status:document.getElementById('f-status').value,
     purchase_date:document.getElementById('f-purchase-date').value||null,
     listed_price:parseFloat(document.getElementById('f-listed').value)||0,
@@ -1214,12 +1256,16 @@ async function saveInvItem(){
     pokemon_type:document.getElementById('f-cat').value==='pokemon'?document.getElementById('f-pokemon-type').value:null,
     condition:document.getElementById('f-cat').value==='sneakers'?document.getElementById('f-condition').value:null,
   };
+  // Restocking a sold item flips it back to Listed automatically
+  if(qty>0&&payload.status==='sold')payload.status='listed';
   const btn=document.querySelector('#inv-modal .btn-save');btn.textContent='Saving…';btn.disabled=true;
-  let error;
+  let error,newId=null;
   if(editingInvId){({error}=await sb.from('items').update(payload).eq('id',editingInvId));}
-  else{({error}=await sb.from('items').insert(payload));}
+  else{const res=await sb.from('items').insert(payload).select('id').single();error=res.error;newId=res.data?res.data.id:null;}
   btn.textContent='Save Item';btn.disabled=false;
   if(error){alert('Error: '+error.message);return;}
+  // Stamp the market-price "checked on" date when a price was entered
+  if(parseFloat(document.getElementById('f-market').value)>0)stampMpChecked(editingInvId||newId);
   closeInvModal();await loadAll();
 }
 async function deleteInvItem(id){
@@ -1238,7 +1284,7 @@ function renderSources(){
       :`<input type="text" placeholder="Where bought" value="${esc(s.where||'')}" oninput="sources[${i}].where=this.value;" onblur="autoFillCost(${i});"/>`;
     return `<div class="source-row" style="grid-template-columns:1.5fr 60px 1fr auto;">
       ${whereInput}
-      <input type="number" placeholder="Qty" value="${s.qty||1}" min="1" step="1" title="Qty from this source" oninput="sources[${i}].qty=parseInt(this.value)||1;calcAvgCost();"/>
+      <input type="number" placeholder="Qty" value="${s.qty??1}" min="0" step="1" title="Qty from this source" oninput="sources[${i}].qty=(parseInt(this.value)||0);calcAvgCost();"/>
       <input type="number" id="src-cost-${i}" placeholder="Cost/unit ($)" value="${s.cost||''}" step="0.01" min="0" oninput="sources[${i}].cost=this.value;calcAvgCost();"/>
       <button class="remove-src" onclick="removeSource(${i})" ${sources.length<=1?'disabled':''}>✕</button>
     </div>`;
@@ -1271,9 +1317,9 @@ function calcAvgCost(){
   const valid=sources.filter(s=>s.cost&&parseFloat(s.cost)>0);
   if(!valid.length){document.getElementById('avg-cost-display').style.display='none';document.getElementById('f-avg-cost-display').value='';calcProjected();return 0;}
   // Weighted average: sum(qty * cost) / sum(qty)
-  const totalCost=valid.reduce((sum,s)=>sum+(parseFloat(s.cost)||0)*(parseInt(s.qty)||1),0);
-  const totalQty=valid.reduce((sum,s)=>sum+(parseInt(s.qty)||1),0);
-  const avg=totalCost/totalQty;
+  const totalCost=valid.reduce((sum,s)=>sum+(parseFloat(s.cost)||0)*(parseInt(s.qty)||0),0);
+  const totalQty=valid.reduce((sum,s)=>sum+(parseInt(s.qty)||0),0);
+  const avg=totalQty>0?totalCost/totalQty:0;
   // Update the qty field to match total units across sources
   const qtyEl=document.getElementById('f-qty');
   const allSourcesHaveQty=sources.every(s=>s.cost&&parseFloat(s.cost)>0);
@@ -1288,9 +1334,9 @@ function calcProjected(avg){
     const v=sources.filter(s=>s.cost&&parseFloat(s.cost)>0);
     if(!v.length){avg=0;}
     else{
-      const tc=v.reduce((sum,s)=>sum+(parseFloat(s.cost)||0)*(parseInt(s.qty)||1),0);
-      const tq=v.reduce((sum,s)=>sum+(parseInt(s.qty)||1),0);
-      avg=tc/tq;
+      const tc=v.reduce((sum,s)=>sum+(parseFloat(s.cost)||0)*(parseInt(s.qty)||0),0);
+      const tq=v.reduce((sum,s)=>sum+(parseInt(s.qty)||0),0);
+      avg=tq>0?tc/tq:0;
     }
   }
   const listed=parseFloat(document.getElementById('f-listed').value)||0;
@@ -1698,12 +1744,14 @@ function calcEsProfit(){
   const revenue=sell*qty;
   const profit=revenue-totalCost;
   const margin=revenue>0?(profit/revenue)*100:0;
+  document.getElementById('es-total-sale-out').value='$'+revenue.toFixed(2);
   document.getElementById('es-total-cost-out').value='$'+totalCost.toFixed(2);
   document.getElementById('es-profit-out').value=(profit>=0?'+':'')+'$'+profit.toFixed(2);
   document.getElementById('es-margin-out').value=margin.toFixed(1)+'%';
 }
 async function saveEditSale(){
   if(!editingSaleId)return;
+  const oldSale=salesItems.find(x=>x.id===editingSaleId);
   const qty=parseInt(document.getElementById('es-qty').value)||1;
   const sell=parseFloat(document.getElementById('es-sale-price').value)||0;
   if(!sell){alert('Enter a sale price');return;}
@@ -1731,21 +1779,24 @@ async function saveEditSale(){
   const {error}=await sb.from('sales').update(payload).eq('id',editingSaleId);
   btn.textContent='Save Changes';btn.disabled=false;
   if(error){alert('Error: '+error.message);return;}
+  // Adjust inventory by the change in qty sold (direct sales have no inv item)
+  if(oldSale&&oldSale.inv_item_id&&oldSale.qty_sold!==qty)await adjustInvForSale(oldSale.inv_item_id,qty-oldSale.qty_sold);
   closeEditSaleModal();await loadAll();
 }
 
 // SALE MODAL
 function openSaleModal(invId){
   const item=invItems.find(i=>i.id===invId);if(!item)return;
+  if((item.qty??1)<=0){alert('This item is sold out — nothing left to sell.');return;}
   saleSrcItem=item;shipMode='local';
   document.getElementById('ship-section').style.display='none';
   document.getElementById('ship-local-btn').classList.add('active');
   document.getElementById('ship-shipped-btn').classList.remove('active');
-  document.getElementById('sale-item-info').innerHTML=`<strong>${esc(item.name)}</strong> &nbsp;·&nbsp; Avg cost: <strong>$${(item.avg_cost||0).toFixed(2)}/unit</strong> &nbsp;·&nbsp; In stock: <strong>${item.qty||1}</strong>`;
+  document.getElementById('sale-item-info').innerHTML=`<strong>${esc(item.name)}</strong> &nbsp;·&nbsp; Avg cost: <strong>$${(item.avg_cost||0).toFixed(2)}/unit</strong> &nbsp;·&nbsp; In stock: <strong>${item.qty??1}</strong>`;
   document.getElementById('s-qty').value=1;
-  document.getElementById('s-qty').max=item.qty||1;
+  document.getElementById('s-qty').max=item.qty??1;
   document.getElementById('s-sale-date').value=new Date().toISOString().split('T')[0];
-  ['s-price','s-miles','s-ship-cost','s-irs','s-total-cost','s-profit-display','s-margin-display'].forEach(id=>document.getElementById(id).value='');
+  ['s-price','s-miles','s-ship-cost','s-irs','s-total-sale','s-total-cost','s-profit-display','s-margin-display'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('s-notes').value='';
   document.getElementById('sale-modal').style.display='flex';
 }
@@ -1757,6 +1808,7 @@ function setShipMode(m){
   document.getElementById('ship-section').style.display=m==='shipped'?'block':'none';
   calcSaleProfit();
 }
+function setMpdMiles(){document.getElementById('s-miles').value=2;calcSaleProfit();}
 function calcSaleProfit(){
   if(!saleSrcItem)return;
   const qty=parseInt(document.getElementById('s-qty').value)||1;
@@ -1770,6 +1822,7 @@ function calcSaleProfit(){
   const profit=revenue-totalCost;
   const margin=revenue>0?(profit/revenue)*100:0;
   document.getElementById('s-irs').value='$'+irs.toFixed(2);
+  document.getElementById('s-total-sale').value='$'+revenue.toFixed(2);
   document.getElementById('s-total-cost').value='$'+totalCost.toFixed(2);
   document.getElementById('s-profit-display').value=(profit>=0?'+':'')+'$'+profit.toFixed(2);
   document.getElementById('s-margin-display').value=margin.toFixed(1)+'%';
@@ -1790,17 +1843,35 @@ async function saveSale(){
   const btn=document.querySelector('#sale-modal .btn-save');btn.textContent='Saving…';btn.disabled=true;
   const {error}=await sb.from('sales').insert(payload);
   if(error){alert('Error: '+error.message);btn.textContent='Record Sale';btn.disabled=false;return;}
-  // Fetch fresh qty from DB to avoid stale local state
-  const {data:freshItem}=await sb.from('items').select('qty').eq('id',saleSrcItem.id).single();
-  const currentQty=freshItem?freshItem.qty:saleSrcItem.qty||1;
-  const newQty=Math.max(0,currentQty-qty);
-  await sb.from('items').update({qty:newQty,status:newQty<=0?'sold':saleSrcItem.status}).eq('id',saleSrcItem.id);
+  // Decrement inventory + purchase sources (FIFO) from fresh DB state
+  await adjustInvForSale(saleSrcItem.id,qty);
   btn.textContent='Record Sale';btn.disabled=false;
   closeSaleModal();await loadAll();
 }
+// Adjust inventory for a sale: delta>0 = more units sold, delta<0 = units returned.
+// Sales decrement purchase sources FIFO; returns go back to the first source.
+async function adjustInvForSale(invId,delta){
+  if(!invId||!delta)return;
+  const {data:item}=await sb.from('items').select('qty,sources,status').eq('id',invId).single();
+  if(!item)return;
+  const newQty=Math.max(0,(item.qty??0)-delta);
+  let newSources=(item.sources||[]).map(s=>({...s}));
+  if(delta>0){
+    let rem=delta;
+    newSources=newSources.map(s=>{const sq=parseInt(s.qty)||0;const take=Math.min(sq,rem);rem-=take;return{...s,qty:sq-take};});
+  }else if(newSources.length){
+    newSources[0].qty=(parseInt(newSources[0].qty)||0)+(-delta);
+  }
+  const status=newQty<=0?'sold':(item.status==='sold'?'listed':item.status);
+  await sb.from('items').update({qty:newQty,status,sources:newSources}).eq('id',invId);
+}
 async function deleteSale(id){
   if(!confirm('Delete this sale?'))return;
-  await sb.from('sales').delete().eq('id',id);await loadAll();
+  const s=salesItems.find(x=>x.id===id);
+  await sb.from('sales').delete().eq('id',id);
+  // Give the sold units back to inventory (direct sales have no inv item)
+  if(s&&s.inv_item_id)await adjustInvForSale(s.inv_item_id,-s.qty_sold);
+  await loadAll();
 }
 function esc(str){return String(str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
@@ -1998,7 +2069,7 @@ async function saveDirectSale(){
         <input type="number" id="es-buy-price" placeholder="0.00" min="0" step="0.01" oninput="calcEsProfit()"/>
       </div>
       <div class="fg2">
-        <label>Sale Price ($)</label>
+        <label>Sale Price (per unit) ($)</label>
         <input type="number" id="es-sale-price" placeholder="0.00" min="0" step="0.01" oninput="calcEsProfit()"/>
       </div>
       <div class="fg2">
@@ -2029,6 +2100,10 @@ async function saveDirectSale(){
   <div class="modal-section">
     <div class="modal-section-label">Summary</div>
     <div class="form-grid">
+      <div class="fg2">
+        <label>Total Sale</label>
+        <input type="text" id="es-total-sale-out" readonly style="color:var(--navy);font-weight:600;"/>
+      </div>
       <div class="fg2">
         <label>Total Cost</label>
         <input type="text" id="es-total-cost-out" readonly style="color:var(--muted);"/>
